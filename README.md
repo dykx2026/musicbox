@@ -10,6 +10,15 @@
 - 许可：MIT（第三方组件见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)）
 - 使用手册：[`使用说明.md`](使用说明.md)
 
+## 直接下载
+
+不想自己编译：到 [**Releases**](https://github.com/dykx2026/musicbox/releases) 下 `musicbox.apk`
+（约 143 MB，已内含两个模型，装上就能用）。
+
+```bat
+adb install musicbox.apk
+```
+
 ---
 
 ## 功能
