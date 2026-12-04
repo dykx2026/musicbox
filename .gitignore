@@ -1,0 +1,29 @@
+# 本机路径，因人而异
+local.properties
+
+# 构建产物
+build/
+.cache/
+core/target/
+hosttest/target/
+hosttest/build*/
+out/
+out_check/
+*.log
+
+# 由 tools/gen_cargo_config.py 生成的，含本机 NDK/MinGW 绝对路径
+core/.cargo/config.toml
+hosttest/.cargo/config.toml
+
+# 大模型权重（走 Release 附件分发，见 models/README.md）
+app/assets/mdx/*.onnx
+
+# 外部二进制依赖（见 models/README.md）
+deps/
+
+# IDE / 系统污物
+.idea/
+.vscode/
+*.iml
+Thumbs.db
+.DS_Store

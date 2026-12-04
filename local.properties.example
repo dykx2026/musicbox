@@ -1,0 +1,36 @@
+# 本机路径配置（不要把填好的这份提交上去）
+#
+# 用法：复制成 local.properties 后改成本机真实路径。
+#   copy local.properties.example local.properties
+# 路径可以用正斜杠 / ，也可以用双反斜杠 \\ 。
+# 没写的项会用 _env.bat 里的默认值（仓库内 deps\ 目录）。
+
+# --- JDK 17（javac / jar / keytool）---
+JDK=D:/Android/jdk-17
+
+# --- Android build-tools 目录（里面要有 aapt2.exe d8.bat zipalign.exe apksigner.bat）---
+BT=D:/Android/sdk/build-tools/34.0.0
+
+# --- android.jar（platform 34）---
+ANDROID_JAR=D:/Android/sdk/platforms/android-34/android.jar
+
+# --- Android NDK（r26d 或更高）---
+NDK=D:/Android/android-ndk-r26d
+
+# --- jump3r（MP3 编码器，LGPL-2.1）---
+LAMEJAR=D:/Android/deps/jump3r-1.0.5.jar
+
+# --- ONNX Runtime Android AAR ---
+ORT_AAR=D:/Android/deps/onnxruntime-android-1.19.2.aar
+
+# --- MinGW-w64 的 bin 目录（只有 Windows 跑电脑端测试才需要）---
+MINGW_BIN=D:/Android/w64devkit/bin
+
+# --- 签名密钥库 ---
+# 自己生成一个：
+#   keytool -genkeypair -v -keystore release.keystore -alias musicbox \
+#           -keyalg RSA -keysize 2048 -validity 10000
+KS=D:/Android/keys/release.keystore
+KS_PASS=changeit
+KEY_PASS=changeit
+KEY_ALIAS=musicbox

@@ -1,0 +1,20 @@
+[package]
+name = "dfycore"
+version = "1.0.0"
+edition = "2021"
+
+[lib]
+name = "dfycore"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# 零第三方依赖。
+# 曾经引入过 nnnoiseless（RNNoise 纯 Rust 实现）做「去噪」档，2026-12-04 移除：
+# 实测它在乐句结束处造出 0.63 幅度的爆音、低频整体 -7.6dB、电平抖动 3.5dB，
+# 对音乐是净损失。去噪改回谱减 + 透明门（素材干净时完全不动）。
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

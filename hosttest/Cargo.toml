@@ -1,0 +1,22 @@
+[package]
+name = "coretest"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+path = "src/lib.rs"
+
+# core/src/fx.rs 已经没有第三方依赖了（RNNoise 于 2026-12-04 移除）
+[dependencies]
+
+[[test]]
+name = "logic"
+path = "tests/logic.rs"
+
+[[test]]
+name = "fx"
+path = "tests/fx.rs"
+
+[[test]]
+name = "denoise"
+path = "tests/denoise.rs"
