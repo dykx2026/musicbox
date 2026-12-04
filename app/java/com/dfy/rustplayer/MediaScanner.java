@@ -2,15 +2,17 @@ package com.dfy.rustplayer;
 
 import android.content.Context;
 import android.database.Cursor;
+import android.media.MediaScannerConnection;
 import android.provider.MediaStore;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * 只扫音频。视频、图片一律不进库 —— 这是和 OPlayer 最大的区别。
  *
- * 过滤规则（2026-12-04 重写，前两版都有坑）：
+ * 过滤规则（2026-12-04 第三版）：
  *
  * 1) 排除 App 资源目录。实测这台机器 MediaStore 里有 4825 条音频，
  *    其中 4668 条是《MiSide》游戏的语音包（/Download/MiSide-GoldBerg/...
@@ -26,6 +28,10 @@ import java.util.List;
  *
  * 4) 跳过 QQ 音乐的加密格式（.mgg / .mflac / .qmc）。系统解码器打不开，
  *    收进曲库只会点一下跳一下。文件名本身仍是 .flac 结尾，光看扩展名挡不住。
+ *
+ * 5) 【本版新增】逐条到磁盘上核对文件是否真在。系统媒体库不会因为文件被删
+ *    就立刻同步——用文件管理器删、用 MTP 从电脑删、某些 ROM 清理延迟，都可能
+ *    让索引里留下"幽灵条目"。只信索引的后果就是列表里全是点不动的歌。
  */
 public class MediaScanner {
 
@@ -52,7 +58,36 @@ public class MediaScanner {
     private static final int MIN_SEC_MUSIC_DIR = 3;
     private static final int MIN_SEC_OTHER_DIR = 30;
 
+    /**
+     * 一整批都被判成"文件不存在"时，当作异常情况处理的门槛。
+     * 少于这个数就正常当作删了几首；到了这个数，更可能是权限/挂载问题。
+     */
+    private static final int STALE_SUSPICIOUS = 3;
+
     public static List<Track> scanAudio(Context ctx) {
+        List<String> stale = new ArrayList<>();
+        List<Long> staleIds = new ArrayList<>();
+
+        List<Track> out = query(ctx, true, stale, staleIds);
+
+        // 一首都没剩余、却有一堆被判定"不存在"：这更可能是读不到目录
+        // （权限被撤、外置卡没挂上、某些 ROM 下 File.exists() 对共享目录受限），
+        // 而不是用户真的把歌全删了。宁可多列几条幽灵，也不能让曲库凭空变空。
+        if (out.isEmpty() && stale.size() >= STALE_SUSPICIOUS) {
+            stale.clear();
+            staleIds.clear();
+            out = query(ctx, false, stale, staleIds);
+        }
+
+        if (!stale.isEmpty()) notifyRemoved(ctx, stale, staleIds);
+        return out;
+    }
+
+    /**
+     * @param checkDisk true 时逐条核对文件是否真实存在（并且不是 0 字节残骸）
+     */
+    private static List<Track> query(Context ctx, boolean checkDisk,
+                                     List<String> stale, List<Long> staleIds) {
         List<Track> out = new ArrayList<>();
         String[] cols = {
                 MediaStore.Audio.Media._ID,
@@ -102,6 +137,21 @@ public class MediaScanner {
                     if (!isPlayable(p)) continue;
                     if (isEncryptedName(p)) continue;
 
+                    if (checkDisk) {
+                        File f = new File(p);
+                        boolean gone;
+                        try {
+                            gone = !f.exists() || f.length() <= 0L;
+                        } catch (Throwable t) {
+                            gone = false;   // 读不到就别乱判，当它还在
+                        }
+                        if (gone) {
+                            stale.add(p);
+                            staleIds.add((long) c.getInt(iId));
+                            continue;
+                        }
+                    }
+
                     String title = c.getString(iTitle);
                     String artist = c.getString(iArtist);
                     if (title == null || title.trim().isEmpty()) {
@@ -132,6 +182,23 @@ public class MediaScanner {
             if (c != null) c.close();
         }
         return out;
+    }
+
+    /**
+     * 把已经删掉的路径通知系统重新识别一次，让索引表里的幽灵记录真正消失，
+     * 而不是每次扫描都靠过滤绕开。MediaProvider 收到不存在的路径时会去
+     * 文件系统核对，核对不到就移除对应记录。
+     *
+     * 这里【只】【走】scanFile，绝不调 MediaStore 的 delete：
+     * 万一 File.exists() 在某个 ROM 上误判（scoped storage 下对共享目录
+     * 读不到是可能的），直接 delete 会连用户的文件一起删，代价太大。
+     * 索引清不掉无非是多过滤几次，文件删错了找不回来。
+     */
+    private static void notifyRemoved(Context ctx, List<String> stale, List<Long> staleIds) {
+        try {
+            MediaScannerConnection.scanFile(ctx, stale.toArray(new String[0]), null, null);
+        } catch (Throwable ignore) {
+        }
     }
 
     private static boolean inMusicDir(String path) {

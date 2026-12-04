@@ -852,8 +852,14 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         toast("正在扫描…");
         new Thread(() -> {
             final List<Track> found = MediaScanner.scanAudio(this);
-            Core.setLibrary(Track.listToJson(found));
             runOnUiThread(() -> {
+                // 一首都没扫到但上次有内容：多半是系统媒体库还在重建索引，
+                // 直接清空会让用户以为歌全丢了，所以保留旧的并说明原因。
+                if (found.isEmpty() && !lib.isEmpty()) {
+                    toast("这次没扫到歌曲（系统索引可能还在更新），先保留上次的列表");
+                    return;
+                }
+                Core.setLibrary(Track.listToJson(found));
                 lib.clear();
                 lib.addAll(found);
                 applyFilter(etSearch.getText().toString());
