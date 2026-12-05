@@ -14,6 +14,7 @@ import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.os.IBinder;
 import android.os.Looper;
 
@@ -84,6 +85,10 @@ public class PlayerService extends Service implements MediaPlayer.OnPreparedList
     private Listener listener;
     private final Handler h = new Handler(Looper.getMainLooper());
     private Runnable ticker;
+
+    /** 定时停止：到点的时刻（elapsedRealtime 基准），0 = 没设 */
+    private long sleepAt = 0;
+    private Runnable sleepRun;
 
     @Override
     public void onCreate() {
@@ -197,6 +202,51 @@ public class PlayerService extends Service implements MediaPlayer.OnPreparedList
 
     // ---------------- 对外 ----------------
 
+    /**
+     * 定时停止播放。minutes 分钟之后自动暂停；传 <=0 等于取消。
+     * 计时器挂在 Service 上而不是 Activity 上——这样退出界面、熄屏都不会丢，
+     * 只要播放服务还活着，到点就会停。
+     */
+    public void setSleepTimer(int minutes) {
+        cancelSleepTimer();
+        if (minutes <= 0) return;
+        final long delay = minutes * 60000L;
+        sleepAt = SystemClock.elapsedRealtime() + delay;
+        sleepRun = new Runnable() {
+            @Override
+            public void run() {
+                sleepAt = 0;
+                sleepRun = null;
+                try {
+                    if (mp != null && prepared && mp.isPlaying()) {
+                        mp.pause();
+                        updateNoti(currentTrack(), false);
+                        if (listener != null) listener.onStateChanged(false);
+                        pushState(false);
+                    }
+                } catch (Throwable ignore) {
+                }
+            }
+        };
+        h.postDelayed(sleepRun, delay);
+    }
+
+    /** 取消定时停止（没设过也无副作用） */
+    public void cancelSleepTimer() {
+        if (sleepRun != null) {
+            h.removeCallbacks(sleepRun);
+            sleepRun = null;
+        }
+        sleepAt = 0;
+    }
+
+    /** 距自动停止还剩多少毫秒；<=0 表示没设或已到点 */
+    public long sleepRemainMs() {
+        if (sleepAt <= 0) return 0;
+        long r = sleepAt - SystemClock.elapsedRealtime();
+        return r > 0 ? r : 0;
+    }
+
     public void setListener(Listener l) {
         this.listener = l;
     }
@@ -287,7 +337,17 @@ public class PlayerService extends Service implements MediaPlayer.OnPreparedList
         playLog((auto ? "AUTO " : "PICK ") + idx + " | " + t.title + " | " + t.path);
         try {
             mp.reset();
-            mp.setDataSource(t.path);
+            String path = t.path == null ? "" : t.path;
+            // 转换/在线解析产出的曲目存的是 MediaStore 的 content:// URI，
+            // setDataSource(String) 会把它当文件名直接报 "IllegalArgumentException"，
+            // 所以带 scheme 的必须走 Uri 重载。
+            if (path.startsWith("content://")) {
+                mp.setDataSource(this, android.net.Uri.parse(path));
+            } else if (path.startsWith("file://")) {
+                mp.setDataSource(this, android.net.Uri.parse(path));
+            } else {
+                mp.setDataSource(path);
+            }
             mp.prepareAsync();
         } catch (Exception e) {
             String why = e.getMessage() == null ? e.toString() : e.getMessage();

@@ -981,12 +981,78 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private void trackMenu(final Track t) {
         new AlertDialog.Builder(this)
                 .setTitle(t.title)
-                .setItems(new String[]{"立即播放", "加入队列", "加入歌单…"}, (d, w) -> {
+                .setItems(new String[]{"立即播放", "加入队列", "加入歌单…", "删除文件…"}, (d, w) -> {
                     if (w == 0) playTrack(t);
                     else if (w == 1) addToQueue(t);
-                    else pickSheetFor(t);
+                    else if (w == 2) pickSheetFor(t);
+                    else deleteTrackFile(t);
                 })
                 .show();
+    }
+
+    /**
+     * 把这个音频文件从本机磁盘上真删掉，然后从曲库和队列里一起摘掉。
+     * 主要给「在线解析 / 本地转换」产出的那些文件做清理用，删了就找不回来。
+     */
+    private void deleteTrackFile(final Track t) {
+        if (t == null || t.path == null || t.path.isEmpty()) {
+            toast("这条没有本地文件");
+            return;
+        }
+        Uri u;
+        try {
+            u = Uri.parse(t.path);
+        } catch (Exception e) {
+            toast("路径不对，删不了");
+            return;
+        }
+        String scheme = u.getScheme();
+        // 曲库记录存的是绝对路径（scheme 为 null），那是有文件的，能删。
+        // 只有真正的 http(s) 在线地址才没有本地文件。
+        if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+            removeFromLists(t);
+            toast("这是个在线地址，没有本地文件，已从列表移除");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("删除文件")
+                .setMessage(t.display() + "\n\n本机上的这个音频文件会被真删掉，删了找不回来。")
+                .setPositiveButton("删掉", (d, w) -> {
+                    final boolean ok = Converter.tryDeleteSource(MainActivity.this, u);
+                    runOnUiThread(() -> {
+                        if (!ok) {
+                            toast("没删掉，可能没有写权限");
+                            return;
+                        }
+                        for (int i = queue.size() - 1; i >= 0; i--) {
+                            if (queue.get(i).key().equals(t.key())) Core.removeAt(i);
+                        }
+                        reloadQueue();
+                        for (int i = lib.size() - 1; i >= 0; i--) {
+                            if (lib.get(i).key().equals(t.key())) lib.remove(i);
+                        }
+                        Core.setLibrary(Track.listToJson(lib));
+                        applyFilter(etSearch.getText().toString());
+                        toast("已删除");
+                    });
+                })
+                .setNegativeButton("算了", null)
+                .show();
+    }
+
+    /** 只把这条从曲库/队列里摘掉，不碰磁盘 */
+    private void removeFromLists(final Track t) {
+        runOnUiThread(() -> {
+            for (int i = queue.size() - 1; i >= 0; i--) {
+                if (queue.get(i).key().equals(t.key())) Core.removeAt(i);
+            }
+            reloadQueue();
+            for (int i = lib.size() - 1; i >= 0; i--) {
+                if (lib.get(i).key().equals(t.key())) lib.remove(i);
+            }
+            Core.setLibrary(Track.listToJson(lib));
+            applyFilter(etSearch.getText().toString());
+        });
     }
 
     private void addToQueue(Track t) {
@@ -1017,7 +1083,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         final Track t = queue.get(pos);
         new AlertDialog.Builder(this)
                 .setTitle(t.title)
-                .setItems(new String[]{"播放", "上移", "下移", "从队列移除"}, (d, w) -> {
+                .setItems(new String[]{"播放", "上移", "下移", "从队列移除", "删除文件…"}, (d, w) -> {
                     if (w == 0) {
                         if (svc != null) svc.playAt(pos);
                     } else if (w == 1) {
@@ -1026,9 +1092,11 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                     } else if (w == 2) {
                         Core.moveTrack(pos, Math.min(queue.size() - 1, pos + 1));
                         reloadQueue();
-                    } else {
+                    } else if (w == 3) {
                         Core.removeAt(pos);
                         reloadQueue();
+                    } else {
+                        deleteTrackFile(t);
                     }
                 })
                 .show();
@@ -1394,11 +1462,16 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
             final File f = tmp;
             runOnUiThread(() -> setNetStatus("正在把音轨抽出来转换…"));
-            Converter.Result r = Converter.convertAs(this, Uri.fromFile(f), info.title,
+            // 以前走 convertAs，只带文件名、不带任何设置，
+            // 所以「转换设置」里选了什么格式/降噪，在线解析出来的永远是默认 MP3。
+            // 现在改成读用户在设置里选的 Options。
+            final Converter.Options nopt = ConvSetup.toOptions(this, info.title);
+            nopt.deleteSource = false;  // 抓下来的是临时文件，下面 finally 会删
+            Converter.Result r = Converter.convert(this, Uri.fromFile(f),
                     (pct, msg) -> runOnUiThread(() -> {
                         netBar.setPct(0.72f + pct / 100f * 0.28f);
                         setNetStatus(msg);
-                    }));
+                    }), nopt);
 
             final String disp = r.display;
             // 做成一条 Track 塞进曲库缓存，并加入队列
@@ -1491,7 +1564,18 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 .setTitle("保存成什么名字")
                 .setView(box)
                 .setNegativeButton("取消", null)
-                .setPositiveButton("开始转换", (d, w) -> startConvert(uri, et.getText().toString()))
+                .setPositiveButton("开始转换", (d, w) -> {
+                    // 用户在名字里写了 xxx.wav / xxx.m4a，就把输出格式跟着改过来，
+                    // 否则会出现「我明明写的是 wav，出来还是 mp3」
+                    String typed = et.getText().toString();
+                    String wantFmt = Converter.fmtOfExt(typed);
+                    if (wantFmt != null && !wantFmt.equals(ConvSetup.outFormat(this))) {
+                        ConvSetup.setOutFormat(this, wantFmt);
+                        ConvSetup.refresh(this);
+                        toast("输出格式跟着改成 " + Converter.labelOf(wantFmt) + " 了");
+                    }
+                    startConvert(uri, typed);
+                })
                 .show();
     }
 
@@ -1508,7 +1592,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 else extra = r.sourceDeleted ? "（原视频已删除）" : "（原视频没删掉，可能没权限）";
                 runOnUiThread(() -> {
                     tvConv.setText("完成：" + r.display + extra);
-                    toast("MP3 已存好");
+                    toast(Converter.labelOf(opts.outFormat) + " 已存好");
                     refreshLibrary();
                     reloadQueue();
                 });

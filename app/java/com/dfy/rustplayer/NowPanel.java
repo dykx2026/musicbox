@@ -1,6 +1,7 @@
 package com.dfy.rustplayer;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.graphics.Typeface;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -8,11 +9,14 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
+import android.text.InputType;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /**
  * 播放页（参照 QQ 音乐「正在播放」那张卡做的）。
@@ -51,6 +55,7 @@ public class NowPanel {
     private TextView[] eqChips;
     private boolean open = false;
     private boolean draggingBar = false;
+    private TextView btnSleep;
 
     public NowPanel(Activity activity) {
         this.a = activity;
@@ -193,6 +198,16 @@ public class NowPanel {
             if (s != null) s.next();
         });
         ctl.addView(next, new LinearLayout.LayoutParams(0, Ui.dp(activity, 54), 1f));
+
+        // ------------------------------------------------ 定时停止
+        btnSleep = Ui.text(activity, "⏱ 定时停止", 12.5f, Ui.DIM);
+        btnSleep.setGravity(Gravity.CENTER);
+        btnSleep.setPadding(0, Ui.dp(activity, 9), 0, Ui.dp(activity, 9));
+        btnSleep.setBackground(Ui.round(0x401B2838, activity, 12));
+        LinearLayout.LayoutParams sleepLp = new LinearLayout.LayoutParams(-1, -2);
+        sleepLp.setMargins(0, Ui.dp(activity, 3), 0, Ui.dp(activity, 1));
+        Ui.bouncy(btnSleep, v -> askSleep());
+        sheet.addView(btnSleep, sleepLp);
 
         // ------------------------------------------------ 详情滚动区
         ScrollView sv = new ScrollView(activity);
@@ -448,7 +463,8 @@ public class NowPanel {
             try {
                 Converter.Options o = new Converter.Options();
                 o.fxMode = fx;
-                o.outFormat = Converter.FMT_MP3;
+                // 之前这里写死 MP3，导致「不管我在设置里选了什么都出 mp3」
+                o.outFormat = ConvSetup.outFormat(a);
                 o.outName = baseName + "（" + label + "）";
                 o.deleteSource = false;          // 处理绝不动原文件
                 Converter.Result r = Converter.convert(a.getApplicationContext(),
@@ -549,6 +565,7 @@ public class NowPanel {
     public void refresh() {
         PlayerService s = svc();
         paintMode();
+        syncSleepLabel();
         if (s == null) {
             tvName.setText("还没在放歌");
             tvArtist.setText("从曲库挑一首");
@@ -600,6 +617,87 @@ public class NowPanel {
         btnPlay.setText(s.isPlaying() ? "❚❚" : "▶");
         bigDisc.setSpinning(s.isPlaying());
         paintEq();
+    }
+
+    // ------------------------------------------------ 定时停止
+
+    /** 弹时长选择。已经设过的话这里也能改或取消。 */
+    private void askSleep() {
+        final PlayerService s = svc();
+        if (s == null) {
+            Toast.makeText(a, "播放服务还没起来", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final int[] mins = {15, 30, 45, 60, 90, 120};
+        final String[] items = new String[mins.length + 2];
+        for (int i = 0; i < mins.length; i++) items[i] = mins[i] + " 分钟";
+        items[mins.length] = "自定义分钟数…";
+        items[mins.length + 1] = "取消定时";
+        new AlertDialog.Builder(a)
+                .setTitle("定时停止播放")
+                .setItems(items, (d, which) -> {
+                    if (which < mins.length) {
+                        s.setSleepTimer(mins[which]);
+                        syncSleepLabel();
+                    } else if (which == mins.length) {
+                        askCustomSleep(s);
+                    } else {
+                        s.cancelSleepTimer();
+                        syncSleepLabel();
+                        Toast.makeText(a, "已取消定时停止", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void askCustomSleep(final PlayerService s) {
+        final EditText et = new EditText(a);
+        et.setHint("分钟数，比如 25");
+        et.setSingleLine(true);
+        et.setInputType(InputType.TYPE_CLASS_NUMBER);
+        et.setTextColor(Ui.TEXT);
+        et.setHintTextColor(Ui.DIM);
+        int pad = Ui.dp(a, 14);
+        et.setPadding(pad, pad, pad, pad);
+        FrameLayout wrap = new FrameLayout(a);
+        wrap.setPadding(Ui.dp(a, 18), Ui.dp(a, 6), Ui.dp(a, 18), 0);
+        wrap.addView(et, new FrameLayout.LayoutParams(-1, -2));
+        new AlertDialog.Builder(a)
+                .setTitle("多少分钟后停止")
+                .setView(wrap)
+                .setPositiveButton("开始计时", (d, w) -> {
+                    int m;
+                    try {
+                        m = Integer.parseInt(et.getText().toString().trim());
+                    } catch (Exception e) {
+                        m = 0;
+                    }
+                    if (m <= 0 || m > 1440) {
+                        Toast.makeText(a, "请输入 1~1440 之间的分钟数", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    s.setSleepTimer(m);
+                    syncSleepLabel();
+                    Toast.makeText(a, "已设定 " + m + " 分钟后停止", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 按钮文字跟着剩余时间走 */
+    private void syncSleepLabel() {
+        if (btnSleep == null) return;
+        PlayerService s = svc();
+        long r = s == null ? 0 : s.sleepRemainMs();
+        if (r <= 0) {
+            btnSleep.setText("⏱ 定时停止");
+            btnSleep.setTextColor(Ui.DIM);
+        } else {
+            long mins = (r + 59999) / 60000;
+            btnSleep.setText("⏱ 将在 " + mins + " 分钟后停止 · 点此修改");
+            btnSleep.setTextColor(Ui.ACCENT);
+        }
     }
 
     private static String extOf(String p) {

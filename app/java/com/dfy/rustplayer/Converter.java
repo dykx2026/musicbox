@@ -79,6 +79,36 @@ public class Converter {
         return "audio/mpeg";
     }
 
+    /** 常见的音频扩展名，剥名字用 */
+    public static final String[] AUDIO_EXTS = {
+            ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma", ".mp4", ".mkv"
+    };
+
+    /**
+     * 从文件名（或用户输入的保存名）里认出目标格式。
+     * 用户在「保存成什么名字」里敲了 xxx.wav 却没去点格式卡片时，用它把格式对齐。
+     * 认不出来返回 null。
+     */
+    public static String fmtOfExt(String name) {
+        if (name == null) return null;
+        String n = name.trim().toLowerCase();
+        if (n.endsWith(".mp3")) return FMT_MP3;
+        if (n.endsWith(".m4a") || n.endsWith(".mp4")) return FMT_M4A;
+        if (n.endsWith(".aac")) return FMT_AAC;
+        if (n.endsWith(".wav")) return FMT_WAV;
+        return null;
+    }
+
+    /** 剥掉名字末尾的音频扩展名（不管是不是当前目标格式） */
+    public static String stripAudioExt(String base) {
+        if (base == null) return "";
+        String lower = base.toLowerCase();
+        for (String e : AUDIO_EXTS) {
+            if (lower.endsWith(e)) return base.substring(0, base.length() - e.length());
+        }
+        return base;
+    }
+
     public static String labelOf(String fmt) {
         for (int i = 0; i < FORMATS.length; i++) {
             if (FORMATS[i].equals(fmt)) return FORMAT_LABEL[i];
@@ -179,8 +209,8 @@ public class Converter {
         if (base.isEmpty()) base = "audio_" + System.currentTimeMillis();
 
         String ext = extOf(opt.outFormat);
-        // 用户自己带了扩展名就尊重用户
-        if (base.toLowerCase().endsWith(ext)) base = base.substring(0, base.length() - ext.length());
+        // 名字里不管带了哪个音频扩展名都剥掉，避免出现「歌曲.wav.mp3」这种双后缀
+        base = stripAudioExt(base);
 
         File tmp = new File(ctx.getCacheDir(), TMP_PREFIX + System.currentTimeMillis() + ext);
         try {
@@ -786,6 +816,7 @@ public class Converter {
             int byteRate = rate * ch * 2;
             int blockAlign = ch * 2;
             ByteBuffer h = ByteBuffer.allocate(44);
+            h.order(java.nio.ByteOrder.LITTLE_ENDIAN);   // WAV 头必须小端，默认大端会把文件写坏
             h.put("RIFF".getBytes("US-ASCII"));
             h.putInt((int) (36 + dataLen));
             h.put("WAVE".getBytes("US-ASCII"));
@@ -1121,7 +1152,14 @@ public class Converter {
     public static boolean tryDeleteSource(Context ctx, Uri uri) {
         if (uri == null) return false;
         try {
-            if ("file".equals(uri.getScheme())) {
+            // 曲库里的记录是 MediaStore 的 DATA 字段，也就是纯绝对路径（没有 scheme）。
+            // 以前这里直接甩给 ContentResolver，抛异常返回 false，界面就说「没权限」。
+            String sch = uri.getScheme();
+            if (sch == null || sch.isEmpty()) {
+                File f = new File(uri.toString());
+                return f.exists() && f.delete();
+            }
+            if ("file".equals(sch)) {
                 File f = new File(uri.getPath());
                 return f.exists() && f.delete();
             }

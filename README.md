@@ -1,10 +1,11 @@
 # 音乐盒（MusicBox）
 
-一个**只用来听歌**的安卓本地播放器，Rust 写播放/音频处理核心，Java 写界面。
+一个**只用来听歌**的播放器，安卓端和 Windows 电脑版共用同一套 Rust 音频核心，Java 写界面。
 从 OPlayer 的功能结构出发重做，砍掉了视频播放、图片浏览这些用不上的东西，
 补上了原始版本没有的：多歌单、音轨提取、人声分离、降噪、在线链接解析。
 
 - 包名：`com.dfy.rustplayer`
+- 电脑版：Windows 10/11，单文件 `MusicBox.exe`（便携，免装 JRE）
 - 最低系统：Android 8.0（API 26），目标 API 34
 - APK 体积：约 143 MB（其中 125 MB 是两个 ONNX 模型权重）
 - 许可：MIT（第三方组件见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)）
@@ -31,6 +32,8 @@ adb install musicbox.apk
 - 前台服务 + MediaSession：锁屏、通知栏三键、耳机线控
 - 播放页参照 QQ 音乐的布局：大唱片、进度、五键控制、可上拉的详情面板
 - 底部播放条**点一下或上滑**都能展开详情
+- **定时停止**：播放详情页里可选 30 分钟 / 1 小时 / 2 小时 / 自定义时长，到点自动暂停
+- 长按曲目可删除（本地文件真删；在线地址只从列表移除）
 
 ### 歌单
 
@@ -77,6 +80,43 @@ adb install musicbox.apk
 普通浏览器 / WebView 拿不到数据通道；官方网页版只开放给电脑浏览器，且登录二维码
 用「同一台手机存图进相册再扫」会被微信风控拦截，必须第二台设备。QQ 内置浏览器也不行
 （不是微信登录态，也没有那个运行时）。这个结论有实测依据，不是没试。
+
+---
+
+## 电脑版（Windows）
+
+同一个仓库里带 Windows 桌面版，功能和手机端逐项对齐，**只是把底部四个栏目搬到了左侧栏**：
+
+| 手机端 | 电脑版 |
+|---|---|
+| 底部 曲库 / 在线 / 歌单 / 队列 | 左侧栏同名四项，加「工具」组（转换音轨、在线解析、存储位置） |
+| 播放详情上拉面板 | 右侧信息栏，点曲目展开 |
+| 系统 `AudioEffect` 均衡器 | 自己写的 10 段 EQ，作用在 PCM 上（不受声卡限制） |
+
+电脑版能力：
+
+- 曲库扫描（递归扫目录，读 ID3 标签）、六种排序、搜索
+- 列表循环 / 单曲循环 / 随机播放，单击即播
+- 视频转音频：MP3 / M4A / AAC / WAV / FLAC / OGG，可选降噪、只留人声、只留背景
+- 在线链接解析（B站 / 快手 / 直链），可直接下载或送进转换器
+- 自定义保存目录、自定义文件名、封面、可选删除源视频
+- 定时停止、删除已解析文件
+- 全部图标是 `Graphics2D` 自绘矢量图形，不依赖系统字体（避免中文/emoji 变方块）
+
+播放实现是**一条常驻音频线 + ffmpeg 管道流式喂 PCM**，不落地临时 WAV。
+早期版本用 `javax.sound.sampled.Clip` 反复 open/close，会有本地内存泄漏
+（实测跑到 4 GB），已彻底换掉。
+
+### 打包
+
+```bat
+cd pc
+build_pc.bat      :: 编译 -> dist\MusicBoxPc.jar
+make_exe.bat      :: jpackage 打成便携 exe\MusicBox\MusicBox.exe
+```
+
+`make_exe.bat` 会把 `jump3r`、`json.jar`、`dfycore.dll`、`ffmpeg.exe` / `ffprobe.exe`
+一起塞进 `exe\MusicBox\`，整个目录拷走就能跑。
 
 ---
 
@@ -173,6 +213,12 @@ app/
     NetSource.java     在线解析（B站 / 快手 / 小红书 / 直链）
   res/drawable/        图标（vector）
 hosttest/            电脑端测试工程（Rust + Java 混合）
+pc/                  Windows 桌面版（Swing 界面，复用同一份 Rust 核心）
+  src/com/dfy/rustplayer/pc/PcApp.java        主界面与各页面
+  src/com/dfy/rustplayer/pc/PcPlayer.java     常驻音频线 + ffmpeg 管道播放
+  src/com/dfy/rustplayer/pc/PcConverter.java  视频转音频（调 ffmpeg）
+  src/com/dfy/rustplayer/pc/PcStore.java      曲库扫描与歌单持久化
+  src/com/dfy/rustplayer/pc/Icons.java        矢量图标
 tools/               构建辅助 Python 脚本
 models/README.md     模型下载说明
 ```
@@ -201,3 +247,22 @@ MIT。第三方组件（ONNX Runtime、jump3r、MDX 模型、org.json）各自�
 
 特别提醒：**jump3r 是 LGPL-2.1**。若要商业分发或单协议分发，可以移除它并放弃 MP3 输出，
 剩下 M4A / AAC / WAV 完全不依赖它。
+
+---
+
+## 更新记录
+
+### 2026-12-05
+
+手机端
+- 修：输出格式设置不生效（选了 M4A/WAV 仍然出 MP3）
+- 修：WAV 输出「文件已损坏」—— 写 WAV 头时 `ByteBuffer` 默认大端，规范要求小端
+- 修：转换出来的曲目在 App 内播不了 —— `content://` 被当成文件名传给 `setDataSource(String)`
+- 修：删除时提示「这是个网址」—— 曲库存的是纯绝对路径，旧逻辑把「没有 scheme」误判成网址
+- 新增：定时停止（30 分钟 / 1 小时 / 2 小时 / 自定义）
+- 新增：长按删除已解析/已转换文件
+
+电脑版
+- 首个公开版本，功能与手机端逐项对齐，界面改为左侧栏 + 右侧内容
+- 播放引擎重写为常驻音频线 + ffmpeg 管道，修掉 4 GB 内存泄漏与「播放速度飞快」
+- 新增自定义存储位置、定时停止、删除
