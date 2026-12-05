@@ -10,6 +10,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /**
  * 视频转 MP3 的设置卡片：处理模式、保存目录、封面、是否删源文件。
@@ -22,11 +23,30 @@ public final class ConvSetup {
     private static final String CARD_TAG = "dfy_conv_setup";
 
     public static final String[] MODE_NAME = {"原样", "去噪", "只留人声", "只留背景"};
+
+    /**
+     * 2026-12-05：手机端暂时停用三档处理，只保留「原样」。
+     *
+     * 原因（写给用户看的，也写进说明页）：能真正把人声和伴奏分开的只有 AI 模型
+     * （UVR 的 MDX-Net）。这套模型原本是给电脑写的，塞进手机要么量化成 INT8
+     * （实测误差 200%+，分离出来全是糊的），要么原权重硬跑（单个模型常驻内存
+     * 150MB 以上，一首歌几分钟，中低端机直接被系统回收）。
+     * 所以这三档不是"暂时有个 bug"，是硬件和模型的客观差距，先在电脑版提供，
+     * 手机端等有合适的轻量模型再放回来。
+     */
+    public static final boolean[] MODE_ENABLED = {true, false, false, false};
+
+    public static final String MODE_OFF_REASON =
+            "去噪 / 人声分离用到了 AI 模型（UVR MDX-Net），这套模型是给电脑写的："
+                    + "手机端要么量化后分离质量崩掉，要么原权重跑不动（单模型常驻 150MB+、"
+                    + "一首歌几分钟）。所以手机版暂时只保留「原样」，"
+                    + "这三个功能请到电脑版使用——电脑版已经换上同一批 UVR 官方模型。";
+
     public static final String[] MODE_DESC = {
             "不处理，直接把音轨转成目标格式。",
-            "用 Xiph RNNoise 模型（语音界公认的降噪方案）减掉风扇、空调这类持续底噪。\n对音乐的误伤很小，实测风扇声降 38dB 时音乐只掉 0.1dB。",
-            "用 UVR 官方人声模型（UVR-MDX-NET-Voc_FT）分离，只留唱的部分。\n质量好但慢：一首歌大约几分钟。",
-            "用 UVR 官方伴奏模型（UVR-MDX-NET-Inst_HQ_4）分离，人声去掉，得到伴奏版（卡拉OK）。\n质量好但慢：一首歌大约几分钟。"
+            "暂时停用：需要 AI 模型，手机性能不足。电脑版可用。",
+            "暂时停用：需要 AI 模型，手机性能不足。电脑版可用。",
+            "暂时停用：需要 AI 模型，手机性能不足。电脑版可用。"
     };
 
     /**
@@ -47,7 +67,8 @@ public final class ConvSetup {
 
     public static int mode(Context c) {
         int m = sp(c).getInt("mode", 0);
-        return (m < 0 || m > 3) ? 0 : m;
+        if (m < 0 || m >= MODE_ENABLED.length || !MODE_ENABLED[m]) return 0;
+        return m;
     }
 
     public static void setMode(Context c, int m) {
@@ -124,7 +145,7 @@ public final class ConvSetup {
     public static Converter.Options toOptions(Context c, String outName) {
         Converter.Options o = new Converter.Options();
         int mi = mode(c);
-        if (mi < 0 || mi > 3) mi = 0;
+        if (mi < 0 || mi >= MODE_ENABLED.length || !MODE_ENABLED[mi]) mi = 0;
         o.fxMode = MODE_FX[mi];
         o.deleteSource = deleteSource(c);
         o.outName = outName;
@@ -174,7 +195,8 @@ public final class ConvSetup {
 
         for (int i = 0; i < MODE_NAME.length; i++) {
             final int idx = i;
-            TextView chip = Ui.text(a, MODE_NAME[i], 11.5f, Ui.TEXT);
+            final boolean on = MODE_ENABLED[i];
+            TextView chip = Ui.text(a, MODE_NAME[i], 11.5f, on ? Ui.TEXT : 0xFF5A5F66);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(Ui.dp(a, 4), Ui.dp(a, 6), Ui.dp(a, 4), Ui.dp(a, 6));
             refs[i] = chip;
@@ -183,6 +205,15 @@ public final class ConvSetup {
             chips.addView(chip, lp);
 
             final TextView desc = mDesc;
+            if (!on) {
+                // 停用：点下去只解释原因，不改设置
+                Ui.bouncy(chip, v -> {
+                    Toast.makeText(a, MODE_OFF_REASON, Toast.LENGTH_LONG).show();
+                    desc.setText(MODE_OFF_REASON);
+                    Ui.switchIn(desc);
+                });
+                continue;
+            }
             Ui.bouncy(chip, v -> {
                 setMode(a, idx);
                 paintChips(a, refs, idx);
@@ -193,6 +224,12 @@ public final class ConvSetup {
         paintChips(a, refs, mode(a));
         box.addView(chips, new LinearLayout.LayoutParams(-1, -2));
         box.addView(mDesc);
+
+        // 停用说明单独一行，颜色比普通描述亮一点，用户能一眼看到
+        TextView offNote = Ui.text(a, "⚠ " + MODE_OFF_REASON, 10.5f, 0xFFE0A030);
+        offNote.setPadding(0, Ui.dp(a, 8), 0, 0);
+        offNote.setLineSpacing(0f, 1.15f);
+        box.addView(offNote);
 
         TextView fLabel = Ui.text(a, "输出格式", 11.5f, Ui.DIM);
         fLabel.setPadding(0, Ui.dp(a, 10), 0, Ui.dp(a, 6));

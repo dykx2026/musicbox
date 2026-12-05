@@ -51,15 +51,20 @@ public final class PcConverter {
     };
 
     /** 处理方式（顺序和手机版 ConvSetup 的 UI 一致，映射表也一样） */
-    public static final String[] MODE_NAME = {"原样", "去噪", "只留人声", "只留背景"};
+    public static final String[] MODE_NAME = {"原样", "去噪", "强力去噪", "只留人声", "只留背景"};
     public static final String[] MODE_DESC = {
             "不处理，直接把音轨转成目标格式。",
-            "谱减 + 三道门，减掉风扇、空调这类持续底噪；素材干净时基本不动。",
-            "UVR 人声模型分离，只留唱的部分（电脑版要另配 ONNX 模型，这一版先不启用）。",
-            "UVR 伴奏模型分离，去掉人声得到伴奏（电脑版要另配 ONNX 模型，这一版先不启用）。",
+            "谱减降噪，标准强度。素材本身干净时会自动放过（输出和输入一致），"
+                    + "专门对付风扇、空调、电流声这类持续底噪。",
+            "门控全部放宽，干净的音乐也会动手削。听不出「去噪」有变化时换这一档——"
+                    + "代价是可能带一点「水面感」，安静素材上比标准档明显。",
+            "UVR MDX-Net AI 模型分离（UVR5 桌面版同一批权重），只留唱的人声。\n"
+                    + "模型：UVR-MDX-NET-Voc_FT。慢一些，但分离干净，不是声道相减那种玩具效果。",
+            "同一个 MDX-Net 体系，只留伴奏。模型：UVR-MDX-NET-Inst_HQ_4。\n"
+                    + "卡拉OK / 翻唱用，人声残留在混响部分会有少量。",
     };
-    /** UI 序号 -> Rust FX 常量。Rust：0=原样 1=人声 2=背景 3=去噪 */
-    public static final int[] MODE_FX = {0, 3, 1, 2};
+    /** UI 序号 -> Rust FX 常量。Rust：0=原样 1=人声 2=背景 3=去噪 4=强力去噪 */
+    public static final int[] MODE_FX = {0, 3, 4, 1, 2};
 
     public static String extOf(String fmt) {
         if (FMT_M4A.equals(fmt)) return ".m4a";
@@ -133,12 +138,20 @@ public final class PcConverter {
         if (dir == null) dir = in.getParentFile();
         if (!dir.exists() && !dir.mkdirs()) throw new Exception("建不了目录：" + dir);
 
+        // 处理方式的两种实现：
+        //   原样 / 去噪 / 强力去噪  → Rust 核心 fx.rs（谱减 + 门控），毫秒级
+        //   只留人声 / 只留背景     → UVR MDX-Net 的 ONNX 模型，秒级
+        // 前者是 DSP，后者是神经网络，硬塞进同一个 fx 通道只会两头不讨好。
+        int mdxKind = -1;
+        if (fxMode == 3) mdxKind = PcMdx.VOC;
+        else if (fxMode == 4) mdxKind = PcMdx.INST;
+
         int fx = 0;
-        boolean fxOk = false;
-        if (fxMode >= 0 && fxMode < MODE_FX.length) fx = MODE_FX[fxMode];
-        // 去噪 / 只留人声 / 只留背景 全部走 Rust 核心（和手机版同一个 fx.rs），
-        // 之前这里把人声/背景强行降级成「原样」，所以电脑版选了没效果。
-        fxOk = fx != 0;
+        if (mdxKind < 0) {
+            if (fxMode >= 0 && fxMode < MODE_FX.length) fx = MODE_FX[fxMode];
+            if (fx == 1 || fx == 2) fx = 0;   // 兜底：别让旧映射把 MDX 档送去 DSP
+        }
+        boolean fxOk = fx != 0;
 
         String base = (name != null && !name.trim().isEmpty())
                 ? sanitize(name.trim()) : sanitize(stripExt(in.getName()));
@@ -152,11 +165,28 @@ public final class PcConverter {
 
         if (cb != null) {
             cb.on(0, "开始：" + in.getName() + " → " + target.getName()
-                    + (fxOk ? "（降噪中）" : ""));
+                    + (mdxKind >= 0 ? "（AI 分离中）" : fxOk ? "（降噪中）" : ""));
         }
 
         long handle = 0;
+        File mdxTmp = null;
+        File srcForEnc = in;
         try {
+            if (mdxKind >= 0) {
+                mdxTmp = PcMdx.separateToWav(in, mdxKind, new PcMdx.Progress() {
+                    @Override
+                    public void on(int pct, String msg) {
+                        if (cb != null) cb.on(pct, msg);
+                    }
+
+                    @Override
+                    public boolean cancelled() {
+                        return isCancelled();
+                    }
+                });
+                srcForEnc = mdxTmp;
+                if (cb != null) cb.on(92, "分离完成，开始编码…");
+            }
             if (fxOk) {
                 try {
                     handle = Core.fxCreate(fx, 2, rate);
@@ -167,13 +197,17 @@ public final class PcConverter {
                 }
             }
             if (FMT_MP3.equals(fmt)) {
-                encodeMp3(in, target, rate, cover, handle, totalFrames, cb);
+                encodeMp3(srcForEnc, target, rate, cover, handle, totalFrames, cb);
             } else {
-                encodeOther(in, target, fmt, rate, handle, totalFrames, cb);
+                encodeOther(srcForEnc, target, fmt, rate, handle, totalFrames, cb);
             }
         } finally {
             if (handle != 0) {
                 try { Core.fxFree(handle); } catch (Throwable ignore) { }
+            }
+            PcMdx.closeQuietly();
+            if (mdxTmp != null) {
+                try { mdxTmp.delete(); } catch (Throwable ignore) { }
             }
         }
 

@@ -14,6 +14,8 @@ set PC=%RP%\pc
 set JDK=%BASE%\jdk-17.0.13+11
 set LAMEJAR=%BASE%\jump3r-1.0.5.jar
 set JSONJAR=%PC%\lib\json.jar
+set ORTJAR=%RP%\models\ort-pc.jar
+set MDXDIR=%RP%\models
 set MINGW=%BASE%\_tools\w64devkit\bin
 set CARGO=%USERPROFILE%\.cargo\bin\cargo.exe
 
@@ -58,7 +60,7 @@ set SRCS=%PC%\out_srcs.txt
 if exist "%SRCS%" del "%SRCS%"
 for /r "%PC%\src" %%f in (*.java) do echo %%f>>"%SRCS%"
 
-javac -encoding UTF-8 -d "%PC%\classes" -cp "%LAMEJAR%;%JSONJAR%" @"%SRCS%"
+javac -encoding UTF-8 -d "%PC%\classes" -cp "%LAMEJAR%;%JSONJAR%;%ORTJAR%" @"%SRCS%"
 if errorlevel 1 (
   echo [x] javac 失败
   exit /b 1
@@ -66,6 +68,8 @@ if errorlevel 1 (
 
 copy /y "%LAMEJAR%" "%PC%\dist\jump3r-1.0.5.jar" >nul
 copy /y "%JSONJAR%" "%PC%\dist\json.jar" >nul
+copy /y "%ORTJAR%" "%PC%\dist\ort-pc.jar" >nul
+if not exist "%PC%\dist\models" mklink /J "%PC%\dist\models" "%MDXDIR%" >nul
 copy /y "%DLL%" "%PC%\dist\dfycore.dll" >nul
 
 echo [4/4] 打包 jar

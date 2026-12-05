@@ -146,6 +146,9 @@ public final class PcApp extends JFrame {
     private JButton btnParse, btnGrab;
     private Chip[] netFmtChips;
     private Chip[] netModeChips;
+
+    private final List<JLabel> modeDescLabels = new ArrayList<>();
+    private final List<JLabel> fmtDescLabels = new ArrayList<>();
     private NetSource.Info netInfo;
     private volatile boolean netBusy = false;
 
@@ -813,6 +816,8 @@ public final class PcApp extends JFrame {
         p.setBackground(BG);
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
 
+        p.add(effectCard(true));
+        p.add(Box.createVerticalStrut(10));
         p.add(card(tipCard()));
         p.add(Box.createVerticalStrut(10));
 
@@ -900,50 +905,6 @@ public final class PcApp extends JFrame {
         res.add(lbNetState);
         res.add(Box.createVerticalStrut(10));
 
-        // 格式与处理方式（和转换页共用同一份设置）
-        res.add(sectionLabel("输出格式"));
-        res.add(Box.createVerticalStrut(4));
-        netFmtChips = new Chip[PcConverter.FORMAT_LABEL.length];
-        JPanel fr = new JPanel(new GridLayout(1, netFmtChips.length, 4, 0));
-        fr.setOpaque(false);
-        fr.setAlignmentX(Component.LEFT_ALIGNMENT);
-        fr.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
-        for (int i = 0; i < netFmtChips.length; i++) {
-            final int idx = i;
-            Chip c = new Chip(PcConverter.FORMAT_LABEL[i], 10);
-            c.addMouseListener(new MouseAdapter() {
-                @Override public void mouseClicked(MouseEvent e) {
-                    fmtIdx = idx;
-                    refreshChips();
-                }
-            });
-            netFmtChips[i] = c;
-            fr.add(c);
-        }
-        res.add(fr);
-        res.add(Box.createVerticalStrut(8));
-
-        res.add(sectionLabel("处理方式"));
-        res.add(Box.createVerticalStrut(4));
-        netModeChips = new Chip[PcConverter.MODE_NAME.length];
-        JPanel mr = new JPanel(new GridLayout(1, netModeChips.length, 4, 0));
-        mr.setOpaque(false);
-        mr.setAlignmentX(Component.LEFT_ALIGNMENT);
-        mr.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
-        for (int i = 0; i < netModeChips.length; i++) {
-            final int idx = i;
-            Chip c = new Chip(PcConverter.MODE_NAME[i], 10);
-            c.addMouseListener(new MouseAdapter() {
-                @Override public void mouseClicked(MouseEvent e) {
-                    modeIdx = idx;
-                    refreshChips();
-                }
-            });
-            netModeChips[i] = c;
-            mr.add(c);
-        }
-        res.add(mr);
-        res.add(Box.createVerticalStrut(10));
 
         btnGrab = smallButton("下载并转成音频", e -> doGrab());
         btnGrab.setEnabled(false);
@@ -1251,10 +1212,89 @@ public final class PcApp extends JFrame {
         log("输出目录改回：与源文件同目录");
     }
 
+    /** 音效处理 + 输出格式：转换页和在线页共用同一套字段，只是各建一份控件 */
+    private JComponent effectCard(boolean forNet) {
+        JPanel c = newCard();
+        c.setLayout(new BoxLayout(c, BoxLayout.Y_AXIS));
+        c.add(sectionTitle("音效处理"));
+        c.add(Box.createVerticalStrut(4));
+        c.add(hint("去噪 / 只留人声 / 只留背景 由本机 Rust 核心处理，不联网。"));
+        c.add(Box.createVerticalStrut(10));
+
+        c.add(sectionLabel("处理方式"));
+        c.add(Box.createVerticalStrut(4));
+        Chip[] mc = new Chip[PcConverter.MODE_NAME.length];
+        // 5 档挤一行每个只有 60px，字会切掉；排成 2 行 3 列
+        JPanel mr = new JPanel(new GridLayout(2, 3, 6, 6));
+        mr.setOpaque(false);
+        mr.setAlignmentX(Component.LEFT_ALIGNMENT);
+        int rows = (mc.length + 2) / 3;
+        mr.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34 * rows + 6 * (rows - 1)));
+        mr.setPreferredSize(new Dimension(300, 34 * rows + 6 * (rows - 1)));
+        for (int i = 0; i < mc.length; i++) {
+            final int idx = i;
+            Chip ch = new Chip(PcConverter.MODE_NAME[i], 11);
+            ch.addMouseListener(new MouseAdapter() {
+                @Override public void mouseClicked(MouseEvent e) {
+                    modeIdx = idx;
+                    refreshChips();
+                }
+            });
+            mc[i] = ch;
+            mr.add(ch);
+        }
+        if (forNet) netModeChips = mc; else modeChips = mc;
+        c.add(mr);
+        c.add(Box.createVerticalStrut(4));
+        JLabel md = new JLabel();
+        md.setForeground(MUTED);
+        md.setFont(new Font(FONT_UI, Font.PLAIN, 10));
+        md.setAlignmentX(Component.LEFT_ALIGNMENT);
+        modeDescLabels.add(md);
+        c.add(md);
+        c.add(Box.createVerticalStrut(10));
+
+        c.add(sectionLabel("输出格式"));
+        c.add(Box.createVerticalStrut(4));
+        Chip[] qc = new Chip[PcConverter.FORMAT_LABEL.length];
+        JPanel fr = new JPanel(new GridLayout(1, qc.length, 6, 0));
+        fr.setOpaque(false);
+        fr.setAlignmentX(Component.LEFT_ALIGNMENT);
+        fr.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
+        fr.setPreferredSize(new Dimension(300, 34));
+        for (int i = 0; i < qc.length; i++) {
+            final int idx = i;
+            Chip ch = new Chip(PcConverter.FORMAT_LABEL[i], 11);
+            ch.addMouseListener(new MouseAdapter() {
+                @Override public void mouseClicked(MouseEvent e) {
+                    fmtIdx = idx;
+                    refreshChips();
+                }
+            });
+            qc[i] = ch;
+            fr.add(ch);
+        }
+        if (forNet) netFmtChips = qc; else fmtChips = qc;
+        c.add(fr);
+        c.add(Box.createVerticalStrut(4));
+        JLabel fd = new JLabel();
+        fd.setForeground(MUTED);
+        fd.setFont(new Font(FONT_UI, Font.PLAIN, 10));
+        fd.setAlignmentX(Component.LEFT_ALIGNMENT);
+        fmtDescLabels.add(fd);
+        c.add(fd);
+
+        return card(c);
+    }
+
     private JComponent buildConvPage() {
         JPanel p = new JPanel();
         p.setBackground(BG);
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+
+        // 音效处理放在最上面，进页面就能看见
+        p.add(effectCard(false));
+        p.add(Box.createVerticalStrut(10));
 
         // 文件卡
         JPanel fc = newCard();
@@ -1310,59 +1350,6 @@ public final class PcApp extends JFrame {
         sc.add(sectionTitle("转换设置"));
         sc.add(Box.createVerticalStrut(8));
 
-        sc.add(sectionLabel("处理方式"));
-        sc.add(Box.createVerticalStrut(4));
-        modeChips = new Chip[PcConverter.MODE_NAME.length];
-        JPanel mr = new JPanel(new GridLayout(1, modeChips.length, 4, 0));
-        mr.setOpaque(false);
-        mr.setAlignmentX(Component.LEFT_ALIGNMENT);
-        mr.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
-        for (int i = 0; i < modeChips.length; i++) {
-            final int idx = i;
-            Chip c = new Chip(PcConverter.MODE_NAME[i], 10);
-            c.addMouseListener(new MouseAdapter() {
-                @Override public void mouseClicked(MouseEvent e) {
-                    modeIdx = idx;
-                    refreshChips();
-                }
-            });
-            modeChips[i] = c;
-            mr.add(c);
-        }
-        sc.add(mr);
-        sc.add(Box.createVerticalStrut(4));
-        lbModeDesc.setForeground(MUTED);
-        lbModeDesc.setFont(new Font(FONT_UI, Font.PLAIN, 10));
-        lbModeDesc.setAlignmentX(Component.LEFT_ALIGNMENT);
-        sc.add(lbModeDesc);
-        sc.add(Box.createVerticalStrut(10));
-
-        sc.add(sectionLabel("输出格式"));
-        sc.add(Box.createVerticalStrut(4));
-        fmtChips = new Chip[PcConverter.FORMAT_LABEL.length];
-        JPanel fr = new JPanel(new GridLayout(1, fmtChips.length, 4, 0));
-        fr.setOpaque(false);
-        fr.setAlignmentX(Component.LEFT_ALIGNMENT);
-        fr.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
-        for (int i = 0; i < fmtChips.length; i++) {
-            final int idx = i;
-            Chip c = new Chip(PcConverter.FORMAT_LABEL[i], 10);
-            c.addMouseListener(new MouseAdapter() {
-                @Override public void mouseClicked(MouseEvent e) {
-                    fmtIdx = idx;
-                    refreshChips();
-                }
-            });
-            fmtChips[i] = c;
-            fr.add(c);
-        }
-        sc.add(fr);
-        sc.add(Box.createVerticalStrut(4));
-        lbFmtDesc.setForeground(MUTED);
-        lbFmtDesc.setFont(new Font(FONT_UI, Font.PLAIN, 10));
-        lbFmtDesc.setAlignmentX(Component.LEFT_ALIGNMENT);
-        sc.add(lbFmtDesc);
-        sc.add(Box.createVerticalStrut(10));
 
         sc.add(sectionLabel("输出文件名"));
         sc.add(Box.createVerticalStrut(4));
@@ -2521,6 +2508,8 @@ public final class PcApp extends JFrame {
         paintModeBtns();
         lbFmtDesc.setText(htmlWrap(PcConverter.FORMAT_DESC[fmtIdx], 520));
         lbModeDesc.setText(htmlWrap(PcConverter.MODE_DESC[modeIdx], 520));
+        for (JLabel l : fmtDescLabels) l.setText(htmlWrap(PcConverter.FORMAT_DESC[fmtIdx], 520));
+        for (JLabel l : modeDescLabels) l.setText(htmlWrap(PcConverter.MODE_DESC[modeIdx], 520));
     }
 
     private static String htmlWrap(String s, int w) {
